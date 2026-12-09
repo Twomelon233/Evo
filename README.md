@@ -1,107 +1,57 @@
-# Evo
+# Evo H.265 补丁包
 
-**开源、轻量的战绩记录器 · for Apex Legends**
+## 内容
 
-打 Apex 时，Evo 在后台自动记下每一局的名次、击杀、伤害和排位分（RP）变化，在自己的窗口里看战绩和段位走势。
-
-![Evo 窗口的总览页：当前段位、RP 走势图、场均名次和伤害等统计、最近对局、传奇表现](docs/images/overview.png)
-
-> 现在是 **预览版**：支持简体中文、繁体中文和英文游戏界面，排位和匹配（三人赛）都能记录。官网和下载：**[evotracker.cn](https://evotracker.cn)**
-
-## English
-
-Evo is a lightweight, open-source match tracker for Apex Legends on Windows. While you play, it passively captures the screen and uses OCR to read each match's results, such as placement, kills, assists, damage and ranked points (RP), and shows your match history and rank trend in its own window. When a reading is uncertain, Evo flags it for you to confirm instead of saving it silently.
-
-- **Hands off the game**: Evo only captures what is shown on screen, the same way screen-recording software does. It never injects code into the game, reads or writes game memory, draws overlays on the game or simulates keyboard or mouse input.
-- **Optional features**: match recording, esports schedules and live streams, and syncing matches to the WeChat mini program 派圈助手 (Paiquan Assistant). What Evo connects to, and when, is described in the [privacy policy](PRIVACY.md), which includes an English version.
-- **Languages**: Evo reads Simplified Chinese, Traditional Chinese and English game clients. Most of its users are Chinese-speaking players, so Evo's own interface and documentation are in Chinese.
-- **License**: [AGPL-3.0](LICENSE). Evo is an independent project and is not affiliated with EA or Respawn. Website and downloads: [evotracker.cn](https://evotracker.cn)
-
-## 功能
-
-- **自动记录每一局**：名次、击杀 / 助攻 / 击倒、老板分、伤害、生存时间、急救、重生，结算画面一出现就自动读取；开局时顺便记下模式和地图，对局中认出你和队友用的传奇。很快跳过了结算画面也不怕：击杀、助攻、伤害、RP 用对局中右上角最后读到的数
-- **RP 与段位走势**：从经验值页读出本局 RP 变化和段位进度；每次回到大厅读一次段位和分数，用它核对、补上每一局的 RP，连成走势图，上分还是掉分一眼看清
-- **读不准就问你**：识别把握不大的局不会悄悄写进错误数据，而是标成"待确认"，留着截图，你在战绩页对着截图改一下就行
-- **导出数据**：战绩可以一键导出 CSV，用 Excel、Stata 等工具分析
-- **轻量**：平时安静地待在托盘里；发现游戏在运行才开始记录，游戏一关，识别程序就退出，内存还给系统
-- **多账号**：按游戏里的名字区分账号，大小号的战绩分开统计
-
-| 战绩：每一局的明细，可以筛选、修正、导出 | 设置：开机自启、提示音、识别，都在这里调 |
+| 文件 | 说明 |
 |---|---|
-| ![战绩页：每局的名次、时间、模式、地图、传奇、击杀/助攻/击倒、伤害、生存时间和 RP](docs/images/matches.png) | ![设置页：主题、开机自动启动、提示音、识别设置、关于 Evo](docs/images/settings.png) |
+| `0001-H.265.patch` | H.265 支持的完整提交（8 个文件，+130/−36） |
+| `pr1-h265.md` | PR 描述，可直接贴到 GitHub |
 
-截图里是演示数据。
+## 补丁信息
 
-## 只看屏幕，不碰游戏
+- 作者：`Twomelon233 <anmaybeiloveyou@gmail.com>`
+- 提交：`0279d54` 录像：加 H.265（三家的硬件编码器）
+- 基于：`Evo-Apex/Evo` 的 `beta` @ `ccd3964`（版本 0.8.5）
 
-Evo 和录屏软件一样，只截取屏幕上显示的画面，再识别其中的文字。0.3.5 起另外会读 Apex 自己的视频设置文件里的分辨率（只读不改），用来判断游戏画面是 16:9、16:10、4:3、5:4 还是 21:9。
+## 怎么应用
 
-| Evo 做的 | Evo 绝不做的 |
+```bash
+# 保留提交信息（推荐，等于把这次提交搬过来）
+git am 0001-H.265.patch
+
+# 只应用改动，不建提交
+git apply 0001-H.265.patch
+
+# 先看看能不能干净应用（不落盘）
+git apply --check 0001-H.265.patch
+```
+
+**前提**：目标仓库要在 `ccd3964`（0.8.5）或之后的 `beta` 上，否则可能冲突。
+
+## 改了什么
+
+| 文件 | 改动 |
 |---|---|
-| 截取屏幕画面（和录屏软件相同的截屏方式） | 注入游戏，或读写游戏内存 |
-| 识别画面里的文字和数字 | 在游戏画面上叠加任何浮层 |
-| 把结果存进数据库 | 模拟键盘、鼠标操作 |
-| 读 Apex 视频设置文件里的分辨率，判断画面比例（0.3.5 起，只读不改） | |
+| `config/recording.json` | `encoders` / `obs_encoders` / `codec_factor` 加 `hevc`；AMF 参数走 `ffmpeg_opts` |
+| `code/obs_engine.py` | 新增 `is_hevc()`；AMF 参数按编码格式拼 `ffmpeg_opts` |
+| `code/panel_recordings.py` | `CODEC_NAMES` / `CODEC_NEEDS` 加 H.265；`CHECK_VERSION` 5→6 |
+| `code/recorder.py` | `Options.codec` 注释 |
+| `panel/templates/_settings_recording.html` | `canPlayType` 检测扩到 AV1 + H.265 |
+| `tests/test_obs_engine.py` | 3 条新断言 |
+| `tests/test_recordings_page.py` | 6 处断言更新 |
+| `docs/录像.md` | 第 6、72、112 条 |
 
-作者自己开着 Evo 打过整晚的排位，没有遇到问题。但反作弊如何判定由 EA 决定，我们无法替 EA 作出保证。请了解以上做法后，自行决定是否使用。
+## 应用后怎么验证
 
-## 下载和安装
+```bash
+python tests/test_obs_engine.py        # 应 70 项全过
+python tests/test_obs.py               # 应 56 项全过
+python tests/test_recordings_page.py   # 应 182 项全过
+```
 
-**能不能用：**
+三个都 `exit=0` 才算应用成功。
 
-- Windows 10 或 11（64 位）
-- 游戏界面语言是**简体中文、繁体中文或英文**（Evo 自己认，设置页也能手动选）
-- 游戏画面是 16:9，例如 1920×1080 或 2560×1440；0.3.5 起也支持 16:10 和 4:3（包括 4:3、16:10 拉伸分辨率），0.7.6 起也支持 5:4（如 16:10 显示器上用 5:4 拉伸分辨率），0.7.6 之后的下一版起也支持 21:9（如 3440×1440、2560×1080），要用全屏或无边框窗口，不支持窗口模式
+## 注意
 
-**安装：**
-
-1. 在 [官网](https://evotracker.cn/#download) 下载安装程序（"常规下载"，`Evo-版本号-setup.exe`，官网上有 SHA-256 可以核对）
-2. 双击安装。默认装在自己的用户文件夹（`%LOCALAPPDATA%\Programs\Evo Tracker`），不用管理员权限，可以改到 D 盘等别的位置；开始菜单里有 Evo，桌面快捷方式可选
-3. 装好后打开 Evo。Evo 窗口会弹出来，右下角托盘里也会出现 Evo 的蓝色图标
-
-不想安装：下载"免安装版"压缩包，把整个压缩包**解压**到一个文件夹（比如 `D:\Evo`），双击 `Evo.exe`。免安装版用一键更新更新一次以后会原地变成安装版。
-
-第一次打开时，Windows 可能提示"Windows 已保护你的电脑"：点"更多信息"→"仍要运行"。这是因为预览版还没有数字签名，不是病毒（我们正在申请 SignPath 的免费开源代码签名）。杀毒软件拦截的话，把 Evo 文件夹加入信任。
-
-**更新**：有新版本时 Evo 会提醒，点"立即更新"就行。手动更新：右键托盘图标 → 退出，运行新版本的安装程序装到原来的位置（免安装版：删掉旧的 Evo 文件夹，把新版本解压到原来的位置）。数据在另一个文件夹里，不受影响。
-
-**卸载**：安装版在 Windows 的"设置 → 应用"里找到 Evo Tracker，点"卸载"（战绩数据默认保留，勾上"同时删除战绩数据"才一起删）。免安装版：打开过开机自动启动的，先在设置页把它关掉；右键托盘图标 → 退出，删掉 Evo 文件夹；想连数据一起删，再删掉数据文件夹（0.3.5 起默认是程序旁边的 `Evo Tracker Data`，以前的版本是 `%LOCALAPPDATA%\Evo`）和 `%LOCALAPPDATA%\Evo`。
-
-## 怎么用
-
-1. 打游戏前把 Evo 打开就行。它发现 Apex 在运行，就会自动开始记录（托盘图标右下角出现小红点），不用按任何键。怕忘了打开，可以在设置页打开"开机自动启动"（0.3.6 起）：开机后 Evo 只待在托盘里，不弹窗口
-2. 每局结束后：
-   - 在**总结**页（三张队员卡片那页）停 1–2 秒，让 Evo 读到名次、击杀、伤害
-   - 点上方的**经验值**标签，等最上面的数字不再跳动再离开，Evo 才能读到这局的 RP
-   - 有提示音帮你（0.3.6 起，设置页能关）：小队打完了响一声提醒去总结页，总结页读完了响一声，经验值页读完了响一声
-3. 分享战绩（0.3.6 起）：在战绩页点开一局 →"分享这局"，或在总览页点"分享"（今日战绩、近 30 局概况）。Evo 把战绩画成一张图，"复制图片"后在微信、QQ 里粘贴就能发出去，也可以保存成 PNG。队友只显示传奇，不写名字；自己的游戏名可以不显示
-4. 彻底退出：右键托盘图标 → 退出
-
-**已知的不足：**
-
-- 第 2 名、冠军那种局没有总结页，伤害和生存时间会空着
-- 没切到经验值页的局，RP 会空着
-- 没认出传奇的局，传奇会空着，现在还不能在战绩页手动补
-- 21:9 等比 16:9 更宽的画面还没适配；1024×768 这类很低的分辨率字太小，可能读不准
-
-## 数据和隐私
-
-- 战绩数据库、截图和运行记录都在数据文件夹里，在 Evo 的设置页能看到、直接打开。0.3.5 起默认是程序旁边的 `Evo Tracker Data`（程序在 `D:\Evo`，数据就在 `D:\Evo Tracker Data`），设置页可以改到别的地方，Evo 会把数据一起搬过去；以前的版本放在 `%LOCALAPPDATA%\Evo`，0.3.5 第一次打开时自动搬到程序旁边
-- 截图默认识别完就删，只留需要你确认的那几局要用的（设置页可以改成保留全部）
-- "检查新版本"（0.1.0 之后的版本才有）和一键更新（0.3.3 起）要联网：自动检查第一次打开时先问你，只下载官网上一个公开的版本号文件（0.5.1 起还会下载开发者公告，和检查新版本用同一个开关；0.8.1 起打开设置页时还会下载开发者公开的收支明细「收支公示」，也是同一个开关，关着时你点了"读取"才下载；0.8.2 起打开 Evo 窗口时还会下载总览页、侧边栏的赞助内容（开发者放的图片和链接，标着"广告"等；没放时什么都不显示），也是同一个开关；0.5.4 起同时问一下 Mirror酱 上的最新版本，只带版本号、不带 CDK），不发送任何战绩、截图或电脑信息，在设置页随时可以关掉；有新版本只提醒，你点了"立即更新"才下载新版本（0.5.4 起设置页可以选"国内渠道"，从 Mirror酱 下载：要你自己在 Mirror酱 买 CDK，开发者会从中拿到分成），再点"安装并重新启动"才安装；另外（0.3.4 起）电脑上没有 WebView2 时，Evo 会问你要不要安装，你点了"是"才运行微软的 WebView2 安装程序，由它从微软下载；Evo 还有匿名统计、赛事和看直播、Evo 账户和云备份、反馈版和社区启动项方案等可选联网功能，都是你自己开启、同意或点开才用，详见 [隐私政策](PRIVACY.md)
-- 匿名统计（0.3.7 起，默认不发）：第一次打开时问你一次，你点了"同意"，Evo 才把以后每一局的传奇、名次、击杀、伤害、RP、段位和识别情况（队友的传奇、击杀、伤害也一样），连同一个随机编号发给开发者，用来统计有多少人在用、改进识别；不发送游戏名、ID、截图和日志。随时可以在设置页关掉。开着匿名统计时，数据页"全体玩家"会下载所有开启了匿名统计的玩家的汇总（各传奇的选用率和表现、热门组合、你的数据在大家中的位置）
-- 赛事和看直播（0.6.0起）：点开【电竞】页时才联网：下载赛程，从你的电脑直接向斗鱼、虎牙、B站、抖音、Twitch 查选手在不在播，在 Evo 窗口里播你选的那一路直播；不发送任何战绩。看 B站想要原画可以扫码登录 B站，登录凭证加密存在你的电脑上，只用来向 B站要播放地址。Twitch 在中国大陆上不去，要你自己能访问国外网站（Evo 不提供代理；0.8.3 起可以在设置里只让 Twitch 走你自己电脑上的代理），直播的广告照放、不过滤
-
-完整说明见 [隐私政策](PRIVACY.md)。
-
-## 反馈
-
-- 发 [GitHub Issue](https://github.com/Evo-Apex/Evo/issues)，或者加 [QQ 群](https://qm.qq.com/q/6L2kTbmCWc)（群号 1128519951）
-
-
-## 许可证和声明
-
-- Evo 的代码和提示音使用 [GNU AGPL-3.0 许可证](LICENSE)，Copyright © 2026 AugustHuangMX。简单说：可以免费使用、修改、转发；但把 Evo 的代码（包括改过的）放进自己的产品发给别人，或者放在服务器上给别人用，就必须同样按 AGPL-3.0 向用户提供全部源代码。以英文原文为准
-- 2026-10-24 改许可证之前的代码（包括 0.3.8 及以前的版本）仍然适用 MIT 许可证
-- 面板里传奇名字前的小头像（`assets/legends/`、`panel/static/legends/`）不适用 AGPL-3.0：来自 [Apex Legends Wiki](https://apexlegends.wiki.gg/)，每个文件的许可不一样（CC BY-NC-SA 3.0、CC BY-SA 3.0、公有领域，或版权属于 EA），逐个写在 [assets/legends/LICENSE.txt](assets/legends/LICENSE.txt) 里
-- Evo 是玩家自制的非官方工具，与 Electronic Arts、Respawn Entertainment 没有任何关系，也没有得到它们的认可。Apex Legends 是 Electronic Arts Inc. 的商标
+- 补丁**不含** `tools/dev_*.py`（开发工具是另一次提交，没放进这个 PR）
+- NVIDIA / Intel 的真机编码没有验证过，只有 AMD RX 6800 实测
