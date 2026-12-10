@@ -781,18 +781,20 @@ def trial_recording_checks(client, token):
     url = "/settings/recording/test"
     video_url = "/settings/recording/test-video"
 
-    def done():
+    stop_url = url + "/stop"
+
+    def wait_state(*expected):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             state = client.get(url).get_json()
-            if state and state["state"] in ("done", "error"):
+            if state and state["state"] in expected:
                 return state
             time.sleep(0.02)
         return {}
 
     with (tempfile.TemporaryDirectory() as tmp,
           mock.patch.object(panel_recordings, "RECORD_TEST_DIR", Path(tmp), create=True),
-          mock.patch.object(panel_recordings, "RECORD_TEST_SECONDS", 0.05, create=True),
+          mock.patch.object(panel_recordings, "recording_test", panel_recordings.RecordingTest()),
           mock.patch.object(app_settings, "load", side_effect=lambda: settings.copy()),
           mock.patch.object(game_detect, "processes", return_value=[(123, "r5apex.exe")]),
           mock.patch.object(recorder, "find_ffmpeg", return_value="ffmpeg.exe"),
@@ -812,7 +814,15 @@ def trial_recording_checks(client, token):
             before = client.get(video_url).status_code
         finally:
             release.set()
-        first_done = done()
+        recording = wait_state("recording")
+        time.sleep(0.15)
+        still_recording = client.get(url).get_json()
+        unauthorized_stop = client.post(stop_url, data={"keep": "1"}).status_code
+        stopped = client.post(stop_url, data={"token": token, "keep": "1"}).get_json() or {}
+        first_done = wait_state("done", "error")
+        out["试录等待手动停止，提供已录时间，停止接口校验口令"] = (
+            recording.get("state") == still_recording.get("state") == "recording"
+            and still_recording.get("elapsed", -1) > 0 and unauthorized_stop == 403 and stopped.get("ok") is True)
         with client.get(video_url, headers={"Range": "bytes=4-7"}) as clip:
             out["试录关着自动录像也可开始；重复点不会重录；临时视频支持回放和拖动"] = (
                 first.get_json()["ok"] and preparing["state"] == "starting" and not duplicate["ok"]
@@ -821,22 +831,37 @@ def trial_recording_checks(client, token):
         own_obs = {"port": 4456, "password": "fake-test-password"}
         settings.update(recording_strategy="obs", recording_obs=own_obs, recording_fps=30)
         second = client.post(url, data={"token": token}).get_json()
-        second_done = done()
+        wait_state("recording")
+        discarded = client.post(stop_url, data={"token": token, "keep": "0"}).get_json() or {}
+        second_done = wait_state("discarded", "error")
+        out["停止并删后不提供回放，临时目录已经清理"] = (
+            discarded.get("ok") is True and second_done.get("state") == "discarded"
+            and client.get(video_url).status_code == 404 and cancelled == [chosen[-1][3]]
+            and not chosen[-1][3].exists())
         out["每次试录用最新的录制策略、设置和独立目录"] = (
-            second["ok"] and second_done.get("state") == "done" and len(chosen) == 2
+            second["ok"] and second_done.get("state") == "discarded" and len(chosen) == 2
             and chosen[0][0] == 123 and chosen[0][1].fps == 60 and chosen[0][1].source == "desktop"
             and chosen[0][2] is None and chosen[1][2]["recording_obs"] == own_obs
             and chosen[1][1].fps == 30 and chosen[0][3] != chosen[1][3])
         settings["recording_obs"] = {**own_obs, "port": 4444}
         client.post(url, data={"token": token})
-        failed = done()
+        failed = wait_state("error")
         lines = [str(call.args) for call in log.call_args_list if "试录结果：" in str(call.args)]
         out["试录复用系统采样，写入成功和失败摘要；自己的 OBS 在录时只报原因"] = (
             watch.start.call_count == watch.text.call_count == watch.close.call_count == 2
-            and len(lines) == 3 and all("fake-test-password" not in line for line in lines)
+            and len(lines) == 3 and "已丢弃" in lines[1] and all("fake-test-password" not in line for line in lines)
             and "可用内存" in lines[0] and "1280×720" in lines[0]
             and failed.get("state") == "error" and "OBS 已经在录" in failed.get("error", "")
-            and client.get(video_url).status_code == 404 and not cancelled)
+            and client.get(video_url).status_code == 404 and len(cancelled) == 1)
+
+        settings["recording_obs"] = own_obs
+        restarted = client.post(url, data={"token": token}).get_json()
+        active = wait_state("recording")
+        panel_recordings.recording_test.close()
+        closed = client.get(url).get_json()
+        out["退出 Evo 时停止活动的试录并清理临时视频"] = (
+            restarted["ok"] and active.get("state") == "recording" and closed.get("state") == "discarded"
+            and cancelled[-1] == chosen[-1][3] and not chosen[-1][3].exists())
     return out
 
 

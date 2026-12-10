@@ -33,6 +33,7 @@ import msvcrt
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import threading
 import time
@@ -1677,21 +1678,33 @@ class MicCheck(threading.Thread):
 
 
 class RecordingCheck(threading.Thread):
-    """设置页试录，沿用实录后端，自动收好一小段临时视频。"""
+    """设置页试录。持续录制，收到停止请求后保存或丢弃。"""
 
-    def __init__(self, settings, folder, seconds, data_dir, obs_dir=None, log=print):
-        # 正常退出时等这段停好，尤其是用了玩家自己的 OBS 时。
-        super().__init__(name="试录", daemon=False)
-        self.settings, self.folder, self.seconds = settings, Path(folder), seconds
+    def __init__(self, settings, folder, data_dir, obs_dir=None, log=print):
+        super().__init__(name="试录", daemon=True)
+        self.settings, self.folder = settings, Path(folder)
+        self._control = threading.Lock()
+        self._stop_requested = threading.Event()
+        self._keep = True
         self.data_dir, self.obs_dir, self.log = data_dir, obs_dir, log
         self.strategy = obs_control.strategy(settings)
         self.label = "你自己的 OBS" if self.strategy == "obs" else "Evo 内置 OBS"
-        self.state, self.error, self.path, self.summary, self.until = "starting", None, None, None, None
+        self.state, self.error, self.path, self.summary = "starting", None, None, None
+        self.started_at = None
+
+    def stop(self, keep):
+        with self._control:
+            if self.state != "recording" and not (self.state == "starting" and not keep):
+                return False
+            self._keep = keep
+            self.state = "saving"
+            self._stop_requested.set()
+            return True
 
     def status(self):
         state = self.state
         if state == "recording":
-            return {"state": state, "left": max(0, round(self.until - time.monotonic(), 1))}
+            return {"state": state, "elapsed": round(time.monotonic() - self.started_at, 1)}
         if state == "done":
             return {"state": state, "summary": self.summary}
         if state == "error":
@@ -1735,20 +1748,26 @@ class RecordingCheck(threading.Thread):
                 rec = EmbeddedRecording(ffmpeg, options, self.folder, log=self._detail, rules=rules,
                                         obs_dir=self.obs_dir)
             apex_pid = next((pid for pid, name in game_detect.processes() if name in game_detect.GAME_PROCESSES), None)
+            if self._stop_requested.is_set():
+                return
             rec.start(apex_pid)
             recording = True
-            self.until = time.monotonic() + self.seconds
-            self.state = "recording"
+            with self._control:
+                if not self._stop_requested.is_set():
+                    self.started_at = time.monotonic()
+                    self.state = "recording"
             watch = system_load.Watch(include_external_obs=self.strategy == "obs")
             watch.start()
-            while not rec.lost:
-                left = self.until - time.monotonic()
-                if left <= 0:
-                    break
-                time.sleep(min(left, 1))
+            while not rec.lost and not self._stop_requested.wait(1):
                 rec.poll()
+            with self._control:
+                self.state = "saving"
+                keep = self._keep
             load = watch.text()
-            self.state = "saving"
+            if not keep:
+                rec.abort()
+                recording = False
+                return
             video = rec.finish()
             recording = False
             if video is None or not video.is_file():
@@ -1765,9 +1784,16 @@ class RecordingCheck(threading.Thread):
         finally:
             if watch is not None:
                 watch.close()
-            result = f"{self.label} · 失败：{self.error}" if self.error else f"成功 · {self.summary}"
+            if not self._keep:
+                shutil.rmtree(self.folder, ignore_errors=True)
+            if self.error:
+                state, result = "error", f"{self.label} · 失败：{self.error}"
+            elif not self._keep:
+                state, result = "discarded", f"{self.label} · 已丢弃"
+            else:
+                state, result = "done", f"成功 · {self.summary}"
             self.log(f"试录结果：{result}" + (f" · {load}" if load else ""))
-            self.state = "error" if self.error else "done"
+            self.state = state
 
 
 # ---------- Evo 崩了以后 ----------
