@@ -117,6 +117,8 @@ MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
 MIC_CHECK = None  # 测试用：换掉测试麦克风（默认 obs_engine.MicCheck：启动一次内置 OBS 只录麦克风）
+RECORD_TEST_SECONDS = 10
+RECORD_TEST_DIR = MIC_TEST_DIR
 FAMILY_NAMES = {"nvenc": "NVIDIA", "amf": "AMD", "qsv": "Intel"}
 MATCH_MINUTES = 20  # 估一局多大时按多少分钟算（打满一局约 20 分钟）
 LIMIT_RANGE = (1, 10000)  # 硬盘上限能填多少（GB）
@@ -913,6 +915,7 @@ def settings_view():
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
         "mics": mic_options(settings) if enabled and strategy == "evo" else [],  # 录哪个麦克风（反馈版 #19）
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
+        "record_test_seconds": RECORD_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
                                   else f"{opts['size']}|{opts['fps']}|{opts['quality']}|{opts['codec']}"),
@@ -1005,6 +1008,42 @@ class MicTest:
 
 mic_test = MicTest()
 atexit.register(mic_test.clean)
+
+
+class RecordingTest:
+    """设置页的试录。一次录一段，临时文件与对局录像分开。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.check = None
+        self.prefix = f"evo_record_test_{os.getpid()}_"
+
+    def clean(self):
+        for folder in RECORD_TEST_DIR.glob(f"{self.prefix}*"):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def start(self):
+        with self.lock:
+            if self.check is not None and self.check.is_alive():
+                return "正在试录，等这一段录完"
+            self.clean()
+            try:
+                folder = Path(tempfile.mkdtemp(prefix=self.prefix, dir=RECORD_TEST_DIR))
+            except OSError as e:
+                log.info("试录结果：失败：无法创建临时目录（%s）", e)
+                return "无法创建试录的临时目录"
+            self.check = obs_engine.RecordingCheck(app_settings.load(), folder, RECORD_TEST_SECONDS, DATA_DIR,
+                                                   obs_dir=_obs_dir(), log=log.info)
+            self.check.start()
+            return None
+
+    def status(self):
+        with self.lock:
+            return self.check.status() if self.check is not None else {"state": "idle"}
+
+
+recording_test = RecordingTest()
+atexit.register(recording_test.clean)
 
 
 def _done(where, text, error=False, reload=False, **extra):
@@ -1286,6 +1325,28 @@ def mic_test_audio():
     if mic_test.status()["state"] != "done":
         abort(404)
     return send_file(mic_test.path, mimetype="audio/mp4", max_age=0)
+
+
+@bp.post("/settings/recording/test")
+def start_record_test():
+    problem = recording_test.start()
+    if problem:
+        return jsonify({"ok": False, "error": problem})
+    return jsonify({"ok": True, "seconds": RECORD_TEST_SECONDS})
+
+
+@bp.get("/settings/recording/test")
+def record_test_status():
+    return jsonify(recording_test.status())
+
+
+@bp.get("/settings/recording/test-video")
+def record_test_video():
+    with recording_test.lock:
+        check = recording_test.check
+        if check is None or check.state != "done" or not check.path.is_file():
+            abort(404)
+        return send_file(check.path, mimetype="video/mp4", max_age=0)
 
 
 @bp.post("/settings/recording/limit")

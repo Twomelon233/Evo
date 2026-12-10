@@ -3,7 +3,7 @@
 - 什么时候发：只在玩家点「发送日志」、在弹窗里确认以后（面板的 /settings/send-logs），不在后台自动发。
   打包、上传在托盘进程里（面板就跑在托盘进程里），记录子进程不联网
 - 发什么（压缩包，build_zip）：
-  - evo_logs/：logs\\evo.log 和轮换下来的 evo.log.1 等，照原样（用户定的：玩家和队友的游戏名、ID 照原样发，弹窗里写明），
+  - evo_logs/：logs\\evo.log 和轮换下来的 evo.log.1 等，包含试录结果摘要（玩家和队友的游戏名、ID 照原样发，弹窗里写明），
     只把路径里的 Windows 用户名换成 ***（C:\\Users\\张三\\… → C:\\Users\\***\\…）
   - info.txt / info.json：Evo 版本、Windows 版本、显示器、显卡、Apex 视频设置里的分辨率、兼容性设置、
     Evo 设置里和识别、录像、更新有关的几项（SETTING_KEYS，Mirror酱 的 CDK、匿名编号、设备编号这些不带；

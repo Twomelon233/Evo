@@ -1676,6 +1676,100 @@ class MicCheck(threading.Thread):
         raise RuntimeError("内置 OBS 停不下来")
 
 
+class RecordingCheck(threading.Thread):
+    """设置页试录，沿用实录后端，自动收好一小段临时视频。"""
+
+    def __init__(self, settings, folder, seconds, data_dir, obs_dir=None, log=print):
+        # 正常退出时等这段停好，尤其是用了玩家自己的 OBS 时。
+        super().__init__(name="试录", daemon=False)
+        self.settings, self.folder, self.seconds = settings, Path(folder), seconds
+        self.data_dir, self.obs_dir, self.log = data_dir, obs_dir, log
+        self.strategy = obs_control.strategy(settings)
+        self.label = "你自己的 OBS" if self.strategy == "obs" else "Evo 内置 OBS"
+        self.state, self.error, self.path, self.summary, self.until = "starting", None, None, None, None
+
+    def status(self):
+        state = self.state
+        if state == "recording":
+            return {"state": state, "left": max(0, round(self.until - time.monotonic(), 1))}
+        if state == "done":
+            return {"state": state, "summary": self.summary}
+        if state == "error":
+            return {"state": state, "error": self.error}
+        return {"state": state}
+
+    def _detail(self, message):
+        self.log(f"试录：{message.removeprefix('录像：')}")
+
+    def _connect_obs(self, conf):
+        if obs_control.running():
+            return obs_control.connect(conf)
+        exe = obs_control.find_exe(self.settings)
+        if exe is None:
+            raise obs_control.ObsError("找不到 OBS，请先在录制设置里点「从 OBS 读取」")
+        if not obs_control.launch(exe):
+            raise obs_control.ObsError("打不开 OBS")
+        deadline, error = time.monotonic() + START_SECONDS, None
+        while time.monotonic() < deadline:
+            try:
+                return obs_control.connect(conf, timeout=1)
+            except obs_control.ObsError as e:
+                error = str(e)
+                time.sleep(0.5)
+        raise obs_control.ObsError(f"OBS 打开后未能连接（{error}）")
+
+    def run(self):
+        import game_detect
+
+        watch, load, recording = None, "", False
+        try:
+            ffmpeg = recorder.find_ffmpeg(self.settings.get("recording_ffmpeg"), self.data_dir)
+            if not ffmpeg:
+                raise recorder.RecordingUnavailable("找不到录像要用的组件（ffmpeg）")
+            rules = recorder.load_rules()
+            options = recorder.options_from(self.settings, rules)
+            if self.strategy == "obs":
+                rec = obs_control.ObsRecording(ffmpeg, options, self.folder, log=self._detail, rules=rules,
+                                               settings=self.settings, connector=self._connect_obs)
+            else:
+                rec = EmbeddedRecording(ffmpeg, options, self.folder, log=self._detail, rules=rules,
+                                        obs_dir=self.obs_dir)
+            apex_pid = next((pid for pid, name in game_detect.processes() if name in game_detect.GAME_PROCESSES), None)
+            rec.start(apex_pid)
+            recording = True
+            self.until = time.monotonic() + self.seconds
+            self.state = "recording"
+            watch = system_load.Watch(include_external_obs=self.strategy == "obs")
+            watch.start()
+            while not rec.lost:
+                left = self.until - time.monotonic()
+                if left <= 0:
+                    break
+                time.sleep(min(left, 1))
+                rec.poll()
+            load = watch.text()
+            self.state = "saving"
+            video = rec.finish()
+            recording = False
+            if video is None or not video.is_file():
+                raise recorder.RecordingUnavailable("没有生成试录视频")
+            self.summary = f"{self.label} · {recorder.trial_description(video)}"
+            self.path = video
+        except Exception as e:  # 后台出错时让页面给出原因，也记进 evo.log
+            self.error = " ".join(str(e).split()) or type(e).__name__
+            if recording:
+                try:
+                    rec.abort()
+                except Exception as stop_error:
+                    self._detail(f"收尾失败（{stop_error}）")
+        finally:
+            if watch is not None:
+                watch.close()
+            result = f"{self.label} · 失败：{self.error}" if self.error else f"成功 · {self.summary}"
+            self.log(f"试录结果：{result}" + (f" · {load}" if load else ""))
+            self.state = "error" if self.error else "done"
+
+
 # ---------- Evo 崩了以后 ----------
 
 def recover_leftovers(ffmpeg, out_dir, log=print, before=None):
