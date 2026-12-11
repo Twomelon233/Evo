@@ -148,17 +148,23 @@ def unit_checks(tmp):
         and nv["keyint_sec"] == 2 and nv["bf"] == 3 and amd["bf"] == 2 and amd["preset"] == "balanced" and intel["bf"] == 0)
     # AMF 的额外参数走 ffmpeg_opts 字符串（2026-12-09，照 OBS 33 的 texture-amf.cpp 和 amf-options wiki）：
     # 顶层只认 rate_control / bitrate / cqp / preset / keyint_sec / pre_analysis / profile / bf；
-    # 其余参数放进 ffmpeg_opts，键名是全小写下划线（usage=transcoding vbaq=true）；驼峰顶层键会被当 AMF
+    # 其余参数放进 ffmpeg_opts，键名是全小写下划线（vbaq=true me_quarter_pel=true）；驼峰顶层键会被当 AMF
     # 原生属性透传、回 AMF_INVALID_ARG（以前日志里那六条）。profile_tier 只有 H.265 认。
+    # 所有档都不能带 usage（2026-12-11 项目管理反馈 + 本机 RX 6800 复核：带了会把码率、帧数、关键帧冲回
+    # AMF 默认值，1080p60 标准档 20 秒录出 98 MB / 40.88 Mbps；去掉后 60 秒 33 MB / 4.41 Mbps）。
     amf_h264 = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600, quality="high")
     amf_h265 = obs_engine.encoder_settings(rules, "h265_texture_amf", 5600, quality="high")
-    out["AMF 参数走 ffmpeg_opts（小写下划线）：H.265 多拼 profile_tier，H.264 不传；不再有驼峰顶层键"] = (
-        "usage=transcoding" in amf_h264["ffmpeg_opts"] and "vbaq=true" in amf_h264["ffmpeg_opts"]
-        and "profile_tier" not in amf_h264["ffmpeg_opts"]
-        and "profile_tier=main" in amf_h265["ffmpeg_opts"] and "usage=transcoding" in amf_h265["ffmpeg_opts"]
+    every_amf = [obs_engine.encoder_settings(rules, enc, 5600, quality=q)
+                 for enc in ("h264_texture_amf", "h265_texture_amf")
+                 for q in ("best", "high", "standard", "small")]
+    out["AMF 参数走 ffmpeg_opts（小写下划线）：H.265 多拼 profile_tier、H.264 不传；不再有驼峰顶层键；"
+        "所有档都不含 usage（带了会把码率冲回默认，2026-12-11 复核 20 秒 98 MB）"] = (
+        "vbaq=true" in amf_h264["ffmpeg_opts"] and "profile_tier" not in amf_h264["ffmpeg_opts"]
+        and "profile_tier=main" in amf_h265["ffmpeg_opts"]
         and "ffmpeg_opts_hevc" not in amf_h265 and "ffmpeg_opts_hevc" not in amf_h264
         and not any(k in amf_h265 for k in ("EnableVBAQ", "HevcEnableVBAQ", "Tier"))
-        and amf_h265["preset"] == "quality")
+        and amf_h265["preset"] == "quality"
+        and all("usage=" not in (one.get("ffmpeg_opts") or "") for one in every_amf))
     amf_best = obs_engine.encoder_settings(rules, "h265_texture_amf", 5600, quality="best")
     amf_best_h264 = obs_engine.encoder_settings(rules, "h264_texture_amf", 5600, quality="best")
     out["AMF 很高档试 Pre-Analysis 只给 H.265：走 ffmpeg_opts 的 HevcEnablePreAnalysis（顶层 pre_analysis 会让编码器 "
